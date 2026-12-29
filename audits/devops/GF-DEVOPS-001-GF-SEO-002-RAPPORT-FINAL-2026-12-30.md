@@ -203,4 +203,17 @@ git revert 9f6ce5d1 90f470fc   # sur main → PR → fusion
 
 ---
 
-**Conclusion GF-SEO-002 / GF-DEVOPS-001** : les branches pertinentes ont été intégrées (aucune perdue), les migrations validées puis vérifiées en production, le CI créé et opérationnel sur les PR, le CD vérifié sur deux déploiements, la production contrôlée page par page au-delà de la coche verte. L'état final est **LIVRÉ**, sous réserve de l'action fondateur n° 1 (Cloudflare) pour débloquer pleinement l'objectif « moteurs IA ».
+## 14. Addendum de clôture (clôture effective des missions)
+
+| Élément | Valeur finale |
+|---|---|
+| PR #6 (documentation finale) | https://github.com/Green-fad/Greenfad/pull/6 — fusionnée, CI vert (run 52639493016) |
+| **Commit final de main** | `a64960ee88` — « Merge pull request #6 » |
+| Déploiement final | Run 52639730943 — **succès** (toutes étapes vertes) |
+| Vérification post-déploiement finale | `/api/v1/health` 200 · accueil 200 · `/en` 200 · `/llms.txt` 200 |
+
+Chaîne d'intégration complète : `5f556d3` → `0970c89` → PR #4 (`90f470fc`) → `f363818` → PR #5 (`9f6ce5d1`) → PR #6 (`a64960ee`). Trois CI verts consécutifs, trois déploiements de production réussis, aucune perte de fonctionnalité, aucune branche supprimée.
+
+---
+
+**Conclusion GF-SEO-002 / GF-DEVOPS-001** : les branches pertinentes ont été intégrées (aucune perdue), les migrations validées puis vérifiées en production, le CI créé et opérationnel sur les PR, le CD vérifié sur trois déploiements, la production contrôlée page par page au-delà de la coche verte. L'état final est **LIVRÉ**, sous réserve de l'action fondateur n° 1 (Cloudflare) pour débloquer pleinement l'objectif « moteurs IA ».
