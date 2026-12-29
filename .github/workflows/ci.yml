@@ -1,0 +1,128 @@
+# GREEN FAD — CI (intégration continue) sur les Pull Requests
+#
+# Objectif : aucun code ne rejoint main sans avoir passé exactement la même
+# pile que la production : typecheck strict, build, base D1 locale migrée +
+# seedée, serveur Pages local, suite smoke métier complète et audit SEO.
+#
+# ⚠️ Tout tourne sur une base LOCALE éphémère (wrangler --local) — aucun accès
+#    Cloudflare, aucun secret, aucune écriture production. Le mot de passe de
+#    test n'existe que dans la base éphémère du runner (détruite après le run).
+#
+# Ce workflow ne rejoint JAMAIS le groupe de concurrence « greenfad-production »
+# (réservé au déploiement) : les CI peuvent tourner en parallèle des déploiements.
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Typecheck + Build + Tests métier (base locale)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: platform
+    steps:
+      - name: Récupération du code source
+        uses: actions/checkout@v4
+
+      - name: Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: platform/package-lock.json
+
+      - name: Installation reproductible des dépendances
+        run: npm ci
+
+      - name: Typecheck (0 erreur exigée)
+        run: npx tsc --noEmit
+
+      - name: Build de production (_worker.js + assets)
+        run: node build.mjs
+
+      - name: Vérification des artefacts
+        run: |
+          test -f dist/_worker.js || { echo "❌ dist/_worker.js absent"; exit 1; }
+          test -f dist/css/main.css || { echo "❌ CSS absent"; exit 1; }
+          echo "✓ Artefacts présents ($(du -sh dist | cut -f1))"
+
+      # ---------- Base D1 locale éphémère : migrations dans l'ordre + seeds ----------
+      # Même pile que le README « Développement local », sans --persist-to :
+      # migrations, seed réel, seed éditorial. Rien n'est envoyé à Cloudflare.
+      - name: Migrations D1 locales (ordre chronologique 0001 → 00xx)
+        run: npx wrangler d1 migrations apply greenfad-production --local
+
+      - name: Seed principal (seed.sql)
+        run: npx wrangler d1 execute greenfad-production --local --file=seed/seed.sql
+
+      - name: Seed éditorial (content-update.sql)
+        run: npx wrangler d1 execute greenfad-production --local --file=seed/content-update.sql
+
+      # Utilisateur admin de test : PBKDF2 identique à src/auth.ts (SHA-256,
+      # 100 000 itérations, 32 octets). Base LOCALE uniquement — jetée après le run.
+      - name: Utilisateur admin de test (base locale éphémère uniquement)
+        run: |
+          node -e "
+            const crypto = require('crypto');
+            const password = 'CI-Smoke-GreenFAD-ephemere';
+            const salt = Buffer.from('greenfad-ci-smoke-salt', 'utf8');
+            const hash = crypto.pbkdf2Sync(password, salt, 100000, 32, 'sha256');
+            console.log(\"UPDATE users SET password_hash='\" + hash.toString('base64') + \"', password_salt='\" + salt.toString('base64') + \"', must_change_password=0 WHERE email='contact@greenfad.tech'\");
+          " > /tmp/ci-user.sql
+          cat /tmp/ci-user.sql | sed 's/password_hash=.*/password_hash=***/'
+          npx wrangler d1 execute greenfad-production --local --file=/tmp/ci-user.sql
+          rm -f /tmp/ci-user.sql
+
+      # ---------- Serveur Pages local + tests métier ----------
+      - name: Démarrage du serveur local (wrangler pages dev)
+        run: |
+          nohup npx wrangler pages dev dist --port 8788 > /tmp/pages-dev.log 2>&1 &
+          for i in $(seq 1 60); do
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8788/api/v1/health || true)
+            if [ "$CODE" = "200" ]; then echo "✓ Serveur prêt (${i}0s max)"; exit 0; fi
+            sleep 2
+          done
+          echo "❌ Serveur local non démarré — log :"; tail -30 /tmp/pages-dev.log
+          exit 1
+
+      - name: Échauffement (première requête SSR — caches KV/D1 froids)
+        run: |
+          curl -s -o /dev/null http://localhost:8788/ || true
+          sleep 2
+
+      - name: Tests métier complets (suite smoke — site public, dashboard, CRUD, Page Builder, R2, formulaires, RBAC, audit)
+        run: node scripts/smoke.mjs http://localhost:8788 "CI-Smoke-GreenFAD-ephemere"
+
+      # Audit SEO : code 0 = rien à signaler, 1 = problèmes MINEURS (méta éditoriales
+      # du seed — tolérés, action fondateur), 2 = CRITIQUE (échec du CI).
+      - name: Audit SEO automatisé (sitemap, liens internes, métadonnées, JSON-LD, doublons)
+        run: |
+          set +e
+          node scripts/seo-audit.mjs http://localhost:8788 --json audit-seo.json
+          CODE=$?
+          set -e
+          if [ "$CODE" -ge 2 ]; then
+            echo "❌ Audit SEO : au moins un problème CRITIQUE — voir le log ci-dessus"
+            exit 1
+          fi
+          echo "✓ Audit SEO : aucun problème critique (code $CODE — les mineurs éditoriaux sont documentés dans audits/)"
+
+      - name: Archive du rapport d'audit SEO
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-seo-${{ github.run_id }}
+          path: platform/audit-seo.json
+          retention-days: 14
+          if-no-files-found: ignore

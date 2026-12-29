@@ -35,7 +35,7 @@ ok("accueil rend le hero réel", html.includes("Nous concevons les produits num�
 ok("accueil rend les 7 produits réels (FAD CARD présent)", html.includes("FAD CARD"));
 ok("accueil : bandeau de logos animé présent", html.includes("marquee__track"));
 ok("accueil : aperçus du blog (posts-grid)", html.includes("posts-grid"));
-ok("accueil : cartes produits avec logos", html.includes("card__media--logo"));
+ok("accueil : cartes produits avec visuels officiels (bannière, cf. blocks.ts cards)", /<a class="card__media" href="\/produits\/[a-z0-9-]+"><img/.test(html));
 ok("accueil : galerie mise en avant", html.includes("gallery--featured"));
 ok("accueil rend les services dynamiques", html.includes("Développement Web"));
 ok("accueil rend l'implantation (pays)", html.includes("Burkina Faso"));
