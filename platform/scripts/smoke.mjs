@@ -56,8 +56,19 @@ r = await get("/galerie");
 html = await r.text();
 ok("galerie multimédia (albums)", r.status === 200 && html.includes("Produits Green FAD"));
 
+// La section « Articles populaires » n'apparaît que si des articles ont des vues
+// (> 0 — cf. /blog). Sur une base vierge (CI), aucune vue : on amorce en visitant
+// un article (l'incrément de vues est asynchrone, via waitUntil côté serveur),
+// puis on attend brièvement son écriture — le test devient déterministe dans
+// tous les environnements (base vierge CI ou base de travail déjà visitée).
+await get("/blog/tendances-developpement-web-2025");
 r = await get("/blog");
 html = await r.text();
+for (let i = 0; i < 10 && !html.includes("Articles populaires"); i++) {
+  await new Promise((res) => setTimeout(res, 200));
+  r = await get("/blog");
+  html = await r.text();
+}
 ok("liste blog (média éditorial)", r.status === 200);
 ok("article 'Tendances du Développement Web 2025' présent", html.includes("Tendances du Développement Web"));
 ok("blog : section articles populaires", html.includes("Articles populaires"));
