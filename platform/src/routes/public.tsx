@@ -312,18 +312,29 @@ publicRoutes.get("/", async (c) => {
   const site = await loadSiteData(c);
   const blocks = parseJSON<Block[]>(page.blocks, []);
   const body = await renderBlocks(blocks, c.env);
+  const base = String(site.settings.site_url || c.env.SITE_URL);
   const seo = await getPageSEO(c, { title: page.meta_title || page.title, description: page.meta_description || undefined, ogImage: page.og_image || undefined, canonicalPath: "/" });
+  // GF-SEO-001 — WebSite enrichi : @id + publisher lié à l'Organization (@id), SearchAction
+  // (la recherche du blog existe : /blog?q=), inLanguage. Complément d'entité pour Google,
+  // Bing et les moteurs IA. hreflang vers la présentation anglaise /en (réciproque).
   const jsonLd = [
     {
       "@context": "https://schema.org",
       "@type": "WebSite",
+      "@id": `${base}/#website`,
       name: String(site.settings.site_name || "GREEN FAD"),
-      url: String(site.settings.site_url || c.env.SITE_URL),
+      url: base,
       description: page.meta_description || undefined,
       inLanguage: "fr",
+      publisher: { "@id": `${base}/#organization` },
+      potentialAction: {
+        "@type": "SearchAction",
+        target: { "@type": "EntryPoint", urlTemplate: `${base}/blog?q={search_term_string}` },
+        "query-input": "required name=search_term_string",
+      },
     },
   ];
-  return c.html(await layout(c, site, { ...seo, jsonLd }, body));
+  return c.html(await layout(c, site, { ...seo, jsonLd, alternates: [{ hreflang: "en", href: "/en" }] }, body));
 });
 
 // ---------- Pages libres (Page Builder) ----------
@@ -441,7 +452,7 @@ publicRoutes.get("/expertises/:slug", async (c) => {
       <label class="full">Votre projet<textarea name="message" rows="4" required maxlength="4000" placeholder="Contexte, objectifs, délais envisagés…"></textarea></label>
       <button class="btn btn--primary btn--full" type="submit">${icon("send", "i--inline")} Envoyer la demande de devis</button>
     </form></div></section>`;
-  const jsonLd = [{
+  const jsonLd: Record<string, unknown>[] = [{
     "@context": "https://schema.org",
     "@type": "Service",
     name: String(s.name),
@@ -451,6 +462,18 @@ publicRoutes.get("/expertises/:slug", async (c) => {
     areaServed: serviceAreaOf(site),
     image: s.image_key ? String(site.settings.site_url || "") + mediaSrc(String(s.image_key)) : undefined,
   }];
+  // GF-SEO-001 — FAQ métier de l'expertise en données structurées (Q/R réelles de la base)
+  if (serviceFaqs.length) {
+    jsonLd.push({
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: serviceFaqs.map((f) => ({
+        "@type": "Question",
+        name: String(f.question),
+        acceptedAnswer: { "@type": "Answer", text: plainText(String(f.answer), 800) },
+      })),
+    });
+  }
   return c.html(await layout(c, site, await getPageSEO(c, { title: String(s.meta_title || `${s.name} — Expertise GREEN FAD`), description: String(s.meta_description || s.summary || "") || undefined, ogImage: String(s.og_image || mediaSrc(String(s.image_key)) || "") || undefined, canonicalPath: `/expertises/${String(s.slug)}`, jsonLd, crumbs: [{ label: "Accueil", url: "/" }, { label: "Expertises", url: "/expertises" }, { label: String(s.name) }] }), body));
 });
 
@@ -797,6 +820,7 @@ publicRoutes.get("/produits/:slug", async (c) => {
     "@type": downloads.length ? "SoftwareApplication" : "Product",
     name: String(p.name),
     description: String(p.meta_description || p.tagline || excerptFromMd(p.description_md, 200)),
+    inLanguage: "fr",
     brand: { "@type": "Brand", name: String(site.settings.site_name || "GREEN FAD") },
     manufacturer: { "@type": "Organization", name: orgName(site), url: String(site.settings.site_url || "") },
     ...(p.image_key ? { image: abs(String(p.image_key)) } : {}),
@@ -826,6 +850,19 @@ publicRoutes.get("/produits/:slug", async (c) => {
         if (iso && certain) ev.startDate = iso;
         return { "@type": "ListItem", position: i + 1, item: ev };
       }),
+    });
+  }
+  // GF-SEO-001 — FAQ du produit en données structurées (FAQPage) : nourrit la
+  // compréhension des moteurs IA et les extraits — uniquement les Q/R réelles publiées.
+  if (productFaqs.length) {
+    jsonLd.push({
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: productFaqs.map((f) => ({
+        "@type": "Question",
+        name: String(f.question),
+        acceptedAnswer: { "@type": "Answer", text: plainText(String(f.answer), 800) },
+      })),
     });
   }
   return c.html(await layout(c, site, await getPageSEO(c, { title: String(p.meta_title || `${p.name} — Produit technologique`), description: String(p.meta_description || p.tagline || excerptFromMd(p.description_md, 160)), ogImage: String(p.og_image || mediaSrc(String(p.image_key))), canonicalPath: `/produits/${p.slug}`, jsonLd, crumbs: [{ label: "Accueil", url: "/" }, { label: "Produits", url: "/produits" }, { label: String(p.name) }] }), body));
@@ -973,6 +1010,12 @@ publicRoutes.get("/galerie/video/:id", async (c) => {
   if (!v) return c.notFound();
   const pv = parseVideo(String(v.source_url || ""));
   const others = await q(c.env.DB, "SELECT id, title, source_url FROM media_items WHERE type='video' AND status='publie' AND id != ? ORDER BY sort_order LIMIT 4", v.id);
+  // GF-SEO-001 — anti-doublon de titres : plusieurs vidéos distinctes peuvent partager le
+  // même titre YouTube (constaté en base : « Greenfad » ×2, « PayGFad School V3 » ×2).
+  // Si un doublon réel existe, on différencie honnêtement par la référence de la vidéo.
+  const dupCount = await q1<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM media_items WHERE type='video' AND status='publie' AND title = ? AND id != ?", String(v.title || ""), v.id);
+  const hasDup = Number(dupCount?.n || 0) > 0;
+  const videoTitle = hasDup ? `${String(v.title || "")} — vidéo ${v.id}` : String(v.title || "");
   const site = await loadSiteData(c);
   const base = String(site.settings.site_url || "");
   // Miniature : celle de la plateforme (YouTube) — sinon image de marque du site (jamais d'URL inventée)
@@ -1000,7 +1043,7 @@ publicRoutes.get("/galerie/video/:id", async (c) => {
   ${v.credit ? `<p class="muted" style="margin-top:.6rem;font-size:.85rem">Source : ${esc(String(v.credit))}</p>` : ""}</div></section>
   ${others.length ? `<section class="container"><header class="sec-head"><h2>Autres vidéos</h2></header><div class="video-grid reveal">${others.map((o) => { const pvo = parseVideo(String(o.source_url || "")); return `<a class="video-card" href="/galerie/video/${o.id}"><span class="video-card__thumb">${pvo.thumb ? `<img src="${esc(pvo.thumb)}" alt="Miniature : ${esc(String(o.title))}" loading="lazy">` : `<span class="video-card__src">${esc(videoProviderLabel(pvo.provider))}</span>`}<span class="video-card__play"><span>${icon("play")}</span></span></span><span class="video-card__body"><h3>${esc(String(o.title))}</h3></span></a>`; }).join("")}</div>
   <p class="center" style="margin-top:1.8rem"><a class="btn btn--outline btn--sm" href="/videos">${icon("video", "i--inline")} Toutes les vidéos</a></p></section>` : ""}`;
-  return c.html(await layout(c, site, await getPageSEO(c, { title: String(v.title), description: plainText(String(v.description || ""), 155) || undefined, ogImage: absThumb, ogImageAlt: `Miniature vidéo : ${String(v.title)}`, ogType: "video.other", canonicalPath: `/galerie/video/${v.id}`, jsonLd: videoLd, crumbs: [{ label: "Accueil", url: "/" }, { label: "Vidéos", url: "/videos" }, { label: String(v.title) }] }), body));
+  return c.html(await layout(c, site, await getPageSEO(c, { title: videoTitle, description: plainText(String(v.description || ""), 155) || (hasDup ? `Vidéo officielle GREEN FAD (référence ${v.id}) : ${videoTitle}.` : undefined), ogImage: absThumb, ogImageAlt: `Miniature vidéo : ${String(v.title)}`, ogType: "video.other", canonicalPath: `/galerie/video/${v.id}`, jsonLd: videoLd, crumbs: [{ label: "Accueil", url: "/" }, { label: "Vidéos", url: "/videos" }, { label: String(v.title) }] }), body));
 });
 
 // ---------- Vidéos : TOUTES les vidéos publiques (page « voir tout », 11/11/2026) ----------
@@ -1371,6 +1414,9 @@ publicRoutes.get("/blog/:slug", async (c) => {
     image: p.cover_key ? String(site.settings.site_url || "") + mediaSrc(String(p.cover_key)) : undefined,
     mainEntityOfPage: articleUrl,
     inLanguage: "fr",
+    // GF-SEO-001 — classement éditorial réel : mots-clés = tags saisis, section = catégorie
+    ...(tags.length ? { keywords: tags.join(", ") } : {}),
+    ...(p.category ? { articleSection: String(p.category) } : {}),
   }];
   return c.html(await layout(c, site, await getPageSEO(c, { title: String(p.meta_title || p.title), description: String(p.meta_description || p.excerpt || ""), ogImage: String(p.og_image || mediaSrc(String(p.cover_key))), ogType: "article", canonicalPath: `/blog/${p.slug}`, jsonLd, crumbs: [{ label: "Accueil", url: "/" }, { label: "Blog", url: "/blog" }, { label: String(p.title) }] }), body));
 });
@@ -1416,7 +1462,7 @@ publicRoutes.get("/implantation/:slug", async (c) => {
   ${projects.length ? `<section class="container"><header class="sec-head sec-head--left"><p class="eyebrow">Réalisations</p><h2>Projets menés en ${esc(String(co.name))}</h2></header>
     <div class="cards cards--${Math.min(projects.length, 3)} reveal">${projects.map((pr) => `<article class="card"><div class="card__body"><h3><a href="/realisations/${esc(String(pr.slug))}">${esc(String(pr.title))}</a></h3><p>${esc(String(pr.summary || ""))}</p></div></article>`).join("")}</div></section>` : ""}
   <section class="cta-band"><div class="container cta-band__inner reveal"><h2>Travailler avec nous en ${esc(String(co.name))}</h2><p>Contactez notre équipe pour discuter de votre projet.</p><a class="btn btn--invert" href="/contact">Nous contacter ${icon("arrow-right")}</a></div></section>`;
-  return c.html(await layout(c, site, await getPageSEO(c, { title: `Green FAD au ${co.name === "RDC Congo" ? "Congo" : String(co.name)}`, description: `Présence, bureaux et projets de Green FAD en ${co.name}.`, canonicalPath: `/implantation/${co.slug}`, crumbs: [{ label: "Accueil", url: "/" }, { label: "Implantation", url: "/implantation" }, { label: String(co.name) }] }), body));
+  return c.html(await layout(c, site, await getPageSEO(c, { title: `Green FAD au ${co.name === "RDC Congo" ? "Congo" : String(co.name)}`, description: excerptFromMd(co.presentation_md, 160) || `Présence, bureaux et projets de Green FAD en ${co.name} — ${Number(co.is_registered) ? "immatriculation officielle" : "partenariat & interventions"}.`, canonicalPath: `/implantation/${co.slug}`, crumbs: [{ label: "Accueil", url: "/" }, { label: "Implantation", url: "/implantation" }, { label: String(co.name) }] }), body));
 });
 
 // ---------- Ressources : TOUS les documents publics (page « voir tout », 10/11/2026) ----------
@@ -1612,7 +1658,7 @@ publicRoutes.get("/contact", async (c) => {
         ${s.contact_email ? `<dt>Email</dt><dd><a href="mailto:${esc(String(s.contact_email))}">${esc(String(s.contact_email))}</a></dd>` : ""}
         ${s.contact_hours ? `<dt>Horaires</dt><dd>${esc(String(s.contact_hours))}</dd>` : ""}
       </dl></div>
-      <div class="form-card"><h2>Devis & partenariats</h2>
+      <div class="form-card" id="devis"><h2>Devis & partenariats</h2>
       <form method="post" action="/devis" class="form-grid">
         <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
         <label>Nom<input name="name" required maxlength="120"></label>
@@ -1629,6 +1675,11 @@ publicRoutes.get("/contact", async (c) => {
 
 publicRoutes.post("/contact", (c) => handleContact(c, "contact"));
 publicRoutes.post("/devis", (c) => handleContact(c, "devis"));
+
+// GF-SEO-001 — GET /devis : le bandeau CTA de certaines pages (base) pointait vers /devis
+// qui n'existait qu'en POST → 404 pour tout visiteur cliquant le bouton « Demander un devis ».
+// Alias fonctionnel vers le formulaire de devis de la page contact (302 : pas d'indexation).
+publicRoutes.get("/devis", (c) => c.redirect("/contact#devis", 302));
 
 // Newsletter
 publicRoutes.post("/newsletter", async (c) => {
@@ -1662,7 +1713,118 @@ publicRoutes.post("/carrieres/:slug/apply", async (c) => {
   return c.redirect(`/carrieres/${c.req.param("slug")}?sent=1#apply`);
 });
 
-// ---------- SEO : sitemap + sitemap vidéo + sitemap images + robots + RSS ----------
+// ---------- GF-SEO-001 : /en — English institutional overview ----------
+// Page anglaise autonome (chrome et contenus en anglais, données réelles de la base) :
+// donne à GREEN FAD une présence indexable sur les recherches internationales sans
+// prétendre à un site bilingue complet. hreflang réciproque avec l'accueil français.
+publicRoutes.get("/en", async (c) => {
+  const site = await loadSiteData(c);
+  const s = site.settings;
+  const base = String(s.site_url || c.env.SITE_URL || "https://greenfad.tech");
+  const [services, posts] = await Promise.all([
+    q(c.env.DB, "SELECT slug, name, summary FROM services WHERE status = ? ORDER BY sort_order", PUBLIE),
+    q(c.env.DB, "SELECT slug, title, excerpt FROM posts WHERE status = ? ORDER BY published_at DESC LIMIT 3", PUBLIE),
+  ]);
+  const stateEn: Record<string, string> = { developpement: "In development", beta: "Beta", bientot: "Coming soon", disponible: "Available", evolution: "Continuously evolving", archive: "Archived" };
+  const logo = String(s.logo_key || "/assets/images/greenfad-logo.svg");
+  const registered = site.countries.filter((co) => Number(co.is_registered)).map((co) => co.name);
+  const partnerships = site.countries.filter((co) => !Number(co.is_registered)).map((co) => co.name);
+  const title = "GREEN FAD — African software engineering company | Bamako, Mali";
+  const description = "African software engineering company in Bamako, Mali — publisher of the FAD CARD, QRFAD, CLOUDAf and PAYGFAD platforms, engineering digital transformation in West Africa.";
+
+  const productCards = site.products.map((p) => `<article class="card">
+    <div class="card__body">
+      <div class="card__foot"><span class="tag">${esc(stateEn[String(p.state || "")] || "Product")}</span></div>
+      <h3><a href="${base}/produits/${esc(p.slug)}" hreflang="fr">${esc(p.name)}</a></h3>
+      <p>${esc(p.tagline || "")}</p>
+      <span class="card__more">Product page (Français) ${icon("arrow-right")}</span>
+    </div></article>`).join("");
+
+  const serviceCards = services.map((sv) => `<article class="card">
+    <div class="card__body">
+      <h3><a href="${base}/expertises/${esc(String(sv.slug))}" hreflang="fr">${esc(String(sv.name))}</a></h3>
+      <p>${esc(String(sv.summary || ""))}</p>
+      <span class="card__more">Expertise page (Français) ${icon("arrow-right")}</span>
+    </div></article>`).join("");
+
+  const postCards = posts.map((p) => `<article class="card">
+    <div class="card__body">
+      <span class="kind-badge">${icon("newspaper")} Publication</span>
+      <h3><a href="${base}/blog/${esc(String(p.slug))}" hreflang="fr">${esc(String(p.title))}</a></h3>
+      <p>${esc(String(p.excerpt || "").slice(0, 140))}</p>
+      <span class="card__more">Read (Français) ${icon("arrow-right")}</span>
+    </div></article>`).join("");
+
+  const body = `
+<header class="site-head"><div class="container site-head__row">
+  <a class="brand" href="/en"><img src="${esc(logo.startsWith("/") ? logo : "/media/" + logo)}" alt="GREEN FAD — logo" class="brand__logo"></a>
+  <nav class="nav" aria-label="Main navigation"><ul>
+    <li><a href="${base}/produits" hreflang="fr">Products</a></li>
+    <li><a href="${base}/expertises" hreflang="fr">Services</a></li>
+    <li><a href="${base}/realisations" hreflang="fr">Work</a></li>
+    <li><a href="${base}/references" hreflang="fr">References</a></li>
+    <li><a href="${base}/blog" hreflang="fr">Blog</a></li>
+    <li><a href="/" hreflang="fr" lang="fr">Français</a></li>
+  </ul></nav>
+</div></header>
+<main id="main">
+<section class="page-hero"><div class="page-hero__inner">
+  <p class="eyebrow">African software engineering · Bamako, Mali</p>
+  <h1>GREEN FAD builds and operates the technology platforms of African organisations</h1>
+  <p class="page-hero__text">GREEN FAD SARL is an African software engineering company and technology platform publisher headquartered in Missabougou, Bamako (Mali). Since our first platforms launched in 2021, we design proprietary digital products, engineer custom software and accompany the digital transformation of organisations — from West Africa to the international market.</p>
+  <div class="pdp__cta" style="justify-content:flex-start">
+    <a class="btn btn--primary" href="#products">Our platforms</a>
+    <a class="btn btn--ghost" href="${base}/produits" hreflang="fr">Portail produits (Français)</a>
+  </div>
+</div></section>
+<section class="container" id="products">
+  <header class="sec-head"><p class="eyebrow">Platform portfolio</p><h2>Proprietary platforms, engineered in Bamako</h2></header>
+  <div class="cards cards--3 reveal">${productCards}</div>
+  <p class="muted">Each product page details its real current status (available, beta, in development) — we never announce a product as available before it is.</p>
+</section>
+<section class="container">
+  <header class="sec-head"><p class="eyebrow">Where we operate</p><h2>A regional footprint, verified country by country</h2></header>
+  <div class="chips chips--lg">
+    ${registered.map((n) => `<span class="chip chip--tech">${icon("check-circle", "i--inline")} ${esc(n)} — registered company</span>`).join("")}
+    ${partnerships.map((n) => `<span class="chip">${icon("globe", "i--inline")} ${esc(n)} — partnerships & projects</span>`).join("")}
+  </div>
+  <p class="muted">Country-by-country presence, offices and projects: <a href="${base}/implantation" hreflang="fr">implantation (Français)</a>.</p>
+</section>
+<section class="container">
+  <header class="sec-head"><p class="eyebrow">Engineering services</p><h2>What we do for organisations</h2></header>
+  <div class="cards cards--${Math.min(services.length, 3) || 3} reveal">${serviceCards}</div>
+</section>
+${posts.length ? `<section class="container">
+  <header class="sec-head"><p class="eyebrow">Latest publications</p><h2>From our engineering blog</h2></header>
+  <div class="cards cards--3 reveal">${postCards}</div>
+</section>` : ""}
+<section class="cta-band"><div class="container cta-band__inner">
+  <h2>Work with an African engineering team</h2>
+  <p>Custom platforms, product engineering, digital transformation — from Bamako, for Africa and beyond.</p>
+  <a class="btn btn--invert" href="${base}/contact" hreflang="fr">Contact GREEN FAD ${icon("arrow-right")}</a>
+</div></section>
+</main>
+<footer class="site-foot"><div class="container site-foot__legal">
+  <p>© ${new Date().getFullYear()} GREEN FAD SARL — Missabougou, Bamako, Mali · <a href="mailto:${esc(String(s.contact_email || "contact@greenfad.tech"))}">${esc(String(s.contact_email || "contact@greenfad.tech"))}</a> · ${esc(String(s.contact_phone || ""))}</p>
+  <p><a href="/" hreflang="fr" lang="fr">Site officiel en français</a> · <a href="${base}/p/mentions-legales" hreflang="fr">Legal notice (FR)</a></p>
+</div></footer>`;
+
+  const jsonLd: Record<string, unknown>[] = [
+    {
+      "@context": "https://schema.org",
+      "@type": "WebPage",
+      "@id": `${base}/en#webpage`,
+      url: `${base}/en`,
+      name: title,
+      description,
+      inLanguage: "en",
+      isPartOf: { "@id": `${base}/#website` },
+      about: { "@id": `${base}/#organization` },
+    },
+  ];
+  const seo = await getPageSEO(c, { title, description, canonicalPath: "/en", jsonLd, lang: "en", alternates: [{ hreflang: "fr", href: "/" }] });
+  return c.html(await layout(c, site, seo, body, { skipHeader: true, skipFooter: true }));
+});
 // Objectif : dispersion maximale dans Google — pages, vidéos (Google Vidéo) et
 // images (Google Images) chacune avec leur sitemap dédié, référencés dans robots.txt.
 publicRoutes.get("/sitemap.xml", async (c) => {
@@ -1707,10 +1869,19 @@ publicRoutes.get("/sitemap.xml", async (c) => {
     ...jobs.map((j) => ({ loc: `/carrieres/${j.slug}`, date: String(j.updated_at).slice(0, 10), priority: "0.5" })),
     ...press.map((pr) => ({ loc: `/presse/${pr.slug}`, date: String(pr.updated_at).slice(0, 10), priority: "0.6" })),
     { loc: "/faq", date: today, priority: "0.4" },
+    // GF-SEO-001 — présentation anglaise (international) : indexable, liée par hreflang
+    { loc: "/en", date: today, priority: "0.8" },
   ];
+  // GF-SEO-001 — alternates hreflang dans le sitemap (accueil fr ↔ /en, x-default fr)
+  const altTag = (u: { loc: string }) =>
+    u.loc === "/"
+      ? `<xhtml:link rel="alternate" hreflang="fr" href="${base}/"/><xhtml:link rel="alternate" hreflang="en" href="${base}/en"/><xhtml:link rel="alternate" hreflang="x-default" href="${base}/"/>`
+      : u.loc === "/en"
+        ? `<xhtml:link rel="alternate" hreflang="en" href="${base}/en"/><xhtml:link rel="alternate" hreflang="fr" href="${base}/"/><xhtml:link rel="alternate" hreflang="x-default" href="${base}/"/>`
+        : "";
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.map((u) => `<url><loc>${base}${u.loc}</loc><lastmod>${u.date}</lastmod><priority>${u.priority}</priority></url>`).join("\n")}
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+${urls.map((u) => `<url>${altTag(u)}<loc>${base}${u.loc}</loc><lastmod>${u.date}</lastmod><priority>${u.priority}</priority></url>`).join("\n")}
 </urlset>`;
   return c.body(xml, 200, { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" });
 });
@@ -1772,7 +1943,35 @@ ${urls.join("\n")}
 
 publicRoutes.get("/robots.txt", async (c) => {
   const base = String((await getSetting(c.env.DB, "site_url", c.env.SITE_URL)) as string);
-  return c.body(`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nDisallow: /__preview\n\nSitemap: ${base}/sitemap.xml\nSitemap: ${base}/sitemap-videos.xml\nSitemap: ${base}/sitemap-images.xml\n`, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" });
+  // GF-SEO-001 — politique explicite : le contenu public est indexable par tous les
+  // moteurs de recherche ET les agents des assistants IA (ChatGPT, Claude, Perplexity,
+  // Gemini…). NOTE : si un réglage Cloudflare « Bloquer les robots d'IA » est actif au
+  // niveau du domaine, il SURCHARGE ce fichier (blocages ajoutés avant ces règles) —
+  // voir le rapport GF-SEO-001, action fondateur n°1.
+  const disallows = "Disallow: /admin\nDisallow: /api\nDisallow: /__preview\nDisallow: /greenfad\n";
+  const aiAgents = [
+    "GPTBot", "OAI-SearchBot", "ChatGPT-User",
+    "ClaudeBot", "Claude-User", "Claude-SearchBot",
+    "PerplexityBot", "Perplexity-User",
+    "Google-Extended", "Googlebot",
+    "Bingbot", "Applebot", "Amazonbot",
+    "meta-externalagent", "Bytespider", "CCBot", "DuckAssistBot",
+  ];
+  const body = `# ${String((await getSetting(c.env.DB, "site_name", "GREEN FAD")) as string)} — robots.txt
+# Contenu public : indexation et référence autorisées (moteurs de recherche et assistants IA).
+
+User-agent: *
+Allow: /
+${disallows}
+# Crawlers des moteurs et assistants IA — explicitement bienvenus (GF-SEO-001)
+${aiAgents.map((a) => `User-agent: ${a}`).join("\n")}
+Allow: /
+${disallows}
+Sitemap: ${base}/sitemap.xml
+Sitemap: ${base}/sitemap-videos.xml
+Sitemap: ${base}/sitemap-images.xml
+`;
+  return c.body(body, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" });
 });
 
 publicRoutes.get("/rss.xml", async (c) => {
@@ -1783,5 +1982,137 @@ publicRoutes.get("/rss.xml", async (c) => {
   const items = rows
     .map((p) => `<item><title>${esc(p.title)}</title><link>${base}/blog/${p.slug}</link><description>${esc(p.excerpt || "")}</description><pubDate>${new Date(String(p.published_at)).toUTCString()}</pubDate><guid>${base}/blog/${p.slug}</guid></item>`)
     .join("\n");
-  return c.body(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>${esc(siteName)} — Blog technologique</title><link>${base}/blog</link><description>${esc(seoDef.default_description || "Actualités, ingénierie, produits et innovation")}</description>${items}</channel></rss>`, 200, { "content-type": "application/rss+xml; charset=utf-8" });
+  // GF-SEO-001 — flux conforme : langue, date de construction, lien atom:link self
+  return c.body(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${esc(siteName)} — Blog technologique</title><link>${base}/blog</link><description>${esc(seoDef.default_description || "Actualités, ingénierie, produits et innovation")}</description><language>fr</language><lastBuildDate>${new Date().toUTCString()}</lastBuildDate><atom:link href="${base}/rss.xml" rel="self" type="application/rss+xml"/>${items}</channel></rss>`, 200, { "content-type": "application/rss+xml; charset=utf-8" });
+});
+
+// ---------- GF-SEO-001 : llms.txt + llms-full.txt — compréhension par les moteurs IA ----------
+// Format ouvert llms.txt (markdown) : présentation factuelle de l'entreprise et de ses
+// produits, générée depuis la base de données — états réels des produits, implantations
+// réelles, coordonnées réelles. Aucune affirmation qui ne figure pas dans les données.
+const PRODUCT_STATE_LABELS: Record<string, string> = {
+  developpement: "En développement",
+  beta: "Bêta",
+  bientot: "Bientôt disponible",
+  disponible: "Disponible",
+  evolution: "En évolution",
+  archive: "Archivé",
+};
+
+async function llmsContext(c: Context<{ Bindings: Env }>) {
+  const site = await loadSiteData(c);
+  const base = String(site.settings.site_url || c.env.SITE_URL || "https://greenfad.tech");
+  const [services, posts, faqs] = await Promise.all([
+    q(c.env.DB, "SELECT slug, name, summary FROM services WHERE status = ? ORDER BY sort_order", PUBLIE),
+    q(c.env.DB, "SELECT slug, title, excerpt, published_at FROM posts WHERE status = ? ORDER BY published_at DESC LIMIT 25", PUBLIE),
+    q(c.env.DB, "SELECT question, answer FROM faqs WHERE status = ? AND category = 'Général' ORDER BY sort_order LIMIT 8", PUBLIE),
+  ]);
+  return { site, base, services, posts, faqs };
+}
+
+publicRoutes.get("/llms.txt", async (c) => {
+  const { site, base, services, posts } = await llmsContext(c);
+  const s = site.settings;
+  const registered = site.countries.filter((co) => Number(co.is_registered)).map((co) => co.name);
+  const partnerships = site.countries.filter((co) => !Number(co.is_registered)).map((co) => co.name);
+  const lines: string[] = [];
+  lines.push(`# ${String(s.site_name || "GREEN FAD")} SARL`);
+  lines.push("");
+  lines.push(`> ${String(s.tagline || "")} — Entreprise africaine d'ingénierie logicielle et éditeur de plateformes technologiques, siège à ${String(s.contact_address || "Bamako, Mali")}. Conception de produits numériques propriétaires, ingénierie logicielle et transformation digitale des organisations, au Mali, en Afrique de l'Ouest et à l'international.`);
+  lines.push("");
+  lines.push("Informations vérifiables :");
+  lines.push("");
+  lines.push(`- Site officiel : ${base}`);
+  lines.push(`- Contact : ${String(s.contact_email || "contact@greenfad.tech")} · ${String(s.contact_phone || "")}`);
+  lines.push(`- Siège : ${String(s.contact_address || "")}`);
+  if (registered.length) lines.push(`- Immatriculations : ${registered.join(", ")}`);
+  if (partnerships.length) lines.push(`- Partenariats & interventions : ${partnerships.join(", ")}`);
+  const socials = parseJSON<Record<string, string>>(JSON.stringify(s.socials || "{}"), {});
+  for (const [name, url] of Object.entries(socials)) if (url) lines.push(`- ${name} officiel : ${url}`);
+  lines.push(`- Zone de service annoncée : ${String(s.service_area || "Afrique & international")}`);
+  lines.push("");
+  lines.push("## Produits technologiques (états réels)");
+  lines.push("");
+  for (const p of site.products) {
+    const state = PRODUCT_STATE_LABELS[String(p.state || "")] || String(p.state || "état non précisé");
+    lines.push(`- [${p.name}](${base}/produits/${p.slug}) : ${p.tagline || "fiche produit officielle"} — état actuel : ${state}.`);
+  }
+  lines.push("");
+  lines.push("## Expertises & services");
+  lines.push("");
+  for (const sv of services) lines.push(`- [${String(sv.name)}](${base}/expertises/${sv.slug}) : ${String(sv.summary || "")}`);
+  lines.push("");
+  lines.push("## Pages principales");
+  lines.push("");
+  lines.push(`- [Produits technologiques](${base}/produits) : le portefeuille complet des plateformes GREEN FAD.`);
+  lines.push(`- [Réalisations & études de cas](${base}/realisations) : parcours réel des plateformes depuis 2021.`);
+  lines.push(`- [Implantation](${base}/implantation) : présence pays par pays (bureaux, immatriculations).`);
+  lines.push(`- [Références clients](${base}/references) : organisations accompagnées.`);
+  lines.push(`- [Blog technologie & innovation](${base}/blog) : actualités produits et ingénierie.`);
+  lines.push(`- [Vidéothèque](${base}/videos) : démonstrations officielles des produits.`);
+  lines.push(`- [FAQ](${base}/faq) : questions fréquentes sur l'entreprise et les produits.`);
+  lines.push(`- [English overview](${base}/en) : company and product overview in English.`);
+  lines.push("");
+  lines.push("## Dernières publications");
+  lines.push("");
+  for (const p of posts.slice(0, 10)) lines.push(`- [${String(p.title)}](${base}/blog/${p.slug}) : ${String(p.excerpt || "").slice(0, 160)}`);
+  lines.push("");
+  lines.push("## Ressources pour agents IA");
+  lines.push("");
+  lines.push(`- Version détaillée : ${base}/llms-full.txt`);
+  lines.push(`- Plan du site : ${base}/sitemap.xml`);
+  lines.push("- Politique : contenu public, citation autorisée avec lien vers la page source.");
+  const body = lines.join("\n");
+  return c.body(body, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" });
+});
+
+publicRoutes.get("/llms-full.txt", async (c) => {
+  const { site, base, services, posts, faqs } = await llmsContext(c);
+  const s = site.settings;
+  const lines: string[] = [];
+  lines.push(`# ${String(s.site_name || "GREEN FAD")} SARL — présentation détaillée`);
+  lines.push("");
+  lines.push(`> Source : ${base} — contenu public officiel. État des produits tel que publié sur chaque fiche.`);
+  lines.push("");
+  // Descriptions complètes des produits (markdown allégé, source : base)
+  const productsFull = await q<{ slug: string; name: string; state: string; tagline: string; description_md: string; external_url: string; category: string }>(c.env.DB, "SELECT slug, name, state, tagline, description_md, external_url, category FROM products WHERE status = ? ORDER BY sort_order", PUBLIE);
+  for (const p of productsFull) {
+    const state = PRODUCT_STATE_LABELS[String(p.state || "")] || String(p.state || "état non précisé");
+    lines.push(`## ${p.name}${p.category ? ` (${p.category})` : ""} — ${state}`);
+    lines.push("");
+    if (p.tagline) lines.push(`${p.tagline}`);
+    if (p.external_url) lines.push(`Site officiel du produit : ${p.external_url}`);
+    const desc = plainText(p.description_md, 1200);
+    if (desc) lines.push(desc);
+    lines.push(`Fiche complète : ${base}/produits/${p.slug}`);
+    lines.push("");
+  }
+  lines.push("## Expertises & services (détail)");
+  lines.push("");
+  const servicesFull = await q<{ slug: string; name: string; summary: string; content_md: string }>(c.env.DB, "SELECT slug, name, summary, content_md FROM services WHERE status = ? ORDER BY sort_order", PUBLIE);
+  for (const sv of servicesFull) {
+    lines.push(`### ${sv.name}`);
+    lines.push("");
+    if (sv.summary) lines.push(sv.summary);
+    const content = plainText(sv.content_md, 900);
+    if (content) lines.push(content);
+    lines.push(`Page complète : ${base}/expertises/${sv.slug}`);
+    lines.push("");
+  }
+  if (faqs.length) {
+    lines.push("## Questions fréquentes (source : FAQ officielle)");
+    lines.push("");
+    for (const f of faqs) {
+      lines.push(`### ${String(f.question)}`);
+      lines.push("");
+      lines.push(plainText(String(f.answer), 900));
+      lines.push("");
+    }
+  }
+  lines.push("## Publications récentes");
+  lines.push("");
+  for (const p of posts) lines.push(`- [${String(p.title)}](${base}/blog/${p.slug}) (${String(p.published_at || "").slice(0, 10)}) : ${String(p.excerpt || "").slice(0, 200)}`);
+  lines.push("");
+  const body = lines.join("\n");
+  return c.body(body, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" });
 });

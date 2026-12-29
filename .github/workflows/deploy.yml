@@ -87,3 +87,23 @@ jobs:
           done
           echo "⚠️ Health check non concluant — vérifier manuellement"
           exit 1
+
+      # GF-SEO-001 — IndexNow (Bing & partenaires) : notification des URL du sitemap
+      # après chaque déploiement. La clé est publique par conception (fichier vérifié
+      # à l'URL clé). Étape non bloquante : un échec IndexNow n'interrompt jamais le déploiement.
+      - name: IndexNow — notification Bing (non bloquant)
+        run: |
+          set +e
+          KEY_FILE=$(ls public/gf-seo001-*.txt 2>/dev/null | head -1)
+          if [ -z "$KEY_FILE" ]; then echo "Pas de clé IndexNow — étape ignorée"; exit 0; fi
+          KEY=$(basename "$KEY_FILE" .txt)
+          BASE="https://greenfad.tech"
+          URLS=$(curl -s "$BASE/sitemap.xml" | grep -oP '(?<=<loc>)[^<]+' | head -900)
+          if [ -z "$URLS" ]; then echo "Sitemap indisponible — étape ignorée"; exit 0; fi
+          JSON=$(echo "$URLS" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          STATUS=$(curl -s -o /tmp/indexnow-resp.txt -w "%{http_code}" -X POST \
+            "https://api.indexnow.org/indexnow" \
+            -H "Content-Type: application/json; charset=utf-8" \
+            -d "{\"host\":\"greenfad.tech\",\"key\":\"$KEY\",\"keyLocation\":\"$BASE/$KEY.txt\",\"urlList\":$JSON}")
+          echo "IndexNow : HTTP $STATUS — $(cat /tmp/indexnow-resp.txt 2>/dev/null | head -c 200)"
+          exit 0

@@ -43,7 +43,21 @@ npx wrangler d1 migrations apply greenfad-production --local
 npx wrangler d1 execute greenfad-production --local --file=seed/seed.sql
 npx wrangler pages dev --port 8788
 node scripts/smoke.mjs http://localhost:8788 "<mot-de-passe-admin>"
+# Audit SEO complet (sitemap, liens internes, métadonnées, JSON-LD, doublons) :
+node scripts/seo-audit.mjs http://localhost:8788 --json rapport.json
 ```
+
+## SEO & visibilité internationale (GF-SEO-001)
+
+- **`/llms.txt` + `/llms-full.txt`** — présentation factuelle de l'entreprise et des produits pour les moteurs IA (ChatGPT, Claude, Perplexity…), générée depuis la base (états réels des produits, implantations, coordonnées). Aucune donnée inventée.
+- **`/en`** — page institutionnelle anglaise (hreflang fr ↔ en, x-default) : présence indexable sur les recherches internationales.
+- **Sitemaps** : `sitemap.xml` (+ hreflang accueil/en), `sitemap-videos.xml`, `sitemap-images.xml` ; **robots.txt** explicitement ouvert aux crawlers des assistants IA.
+- **Données structurées** : Organization enrichie (@id, legalName, areaServed, knowsAbout — depuis les tables réelles), WebSite + SearchAction, FAQPage sur fiches produits/expertises, SoftwareApplication, VideoObject, BlogPosting (keywords, articleSection), BreadcrumbList partout.
+- **IndexNow** (Bing & partenaires) : notification automatique des URL du sitemap après chaque déploiement (workflow GitHub Actions, non bloquant).
+- **Redirections 301** pilotées en base ; `/devis` en GET → `/contact#devis` (l'ancien lien du bandeau CTA produisait une 404).
+- **Audit automatisé** : `node scripts/seo-audit.mjs <base>` — crawl complet (sitemap, liens internes, titles/descriptions/canonical/h1, JSON-LD valides, doublons, robots, RSS, llms.txt). Sortie code : 0 = rien à signaler, 1 = problèmes mineurs, 2 = critiques.
+
+> ⚠️ Si un réglage Cloudflare « AI bots / Blocking » est actif au niveau du domaine, il **surcharge** le robots.txt servi et bloque les crawlers IA déclarés bienvenus ici — vérifier dans le dashboard Cloudflare (Security → Bots).
 
 ## Modules du Dashboard
 
