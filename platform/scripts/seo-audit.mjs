@@ -82,7 +82,9 @@ async function auditPage(path, { fromSitemap = false } = {}) {
     }
     info.hreflang = [...html.matchAll(/<link[^>]+hreflang=["']([^"']+)["']/gi)].map((x) => x[1]);
     info.noAltImgs = [...html.matchAll(/<img((?:(?!alt=)[^>])*)>/gi)].length;
-    info.links = [...html.matchAll(/href=["'](\/[^"'#?]*)["']/g)].map((m) => m[1]).filter((l) => !SKIP_EXT.test(l) && !l.startsWith("/admin"));
+    // /cdn-cgi/* : chemins d'infrastructure Cloudflare (ex. obfuscation des emails)
+    // injectés à la volée dans le HTML servi — pas des liens du site, hors périmètre.
+    info.links = [...html.matchAll(/href=["'](\/[^"'#?]*)["']/g)].map((m) => m[1]).filter((l) => !SKIP_EXT.test(l) && !l.startsWith("/admin") && !l.startsWith("/cdn-cgi/"));
   } catch (e) {
     info.error = String(e.message || e);
   }
@@ -128,7 +130,23 @@ else {
   for (const s of ["sitemap.xml", "sitemap-videos.xml", "sitemap-images.xml"]) {
     if (!r.includes(s)) problems.push(`MAJEUR: ${s} non déclaré dans robots.txt`);
   }
-  if (/disallow:\s*\/\s*$/im.test(r)) problems.push("CRITIQUE: robots.txt bloque tout le site (Disallow: /)");
+  // Analyse par groupes : CRITIQUE seulement si le groupe générique User-agent: *
+  // contient Disallow: / (blocage total). Les Disallow: / ciblant des agents
+  // précis (ex. bloc « Cloudflare Managed Content ») sont analysés séparément.
+  const groups = r.split(/(?=user-agent:)/i).map((g) => g.toLowerCase());
+  const generic = groups.find((g) => /user-agent:\s*\*/.test(g));
+  if (generic && /disallow:\s*\/\s*$/im.test(generic)) problems.push("CRITIQUE: robots.txt bloque tout le site (Disallow: / dans le groupe User-agent: *)");
+  // Crawlers IA : détecter un blocage au niveau de l'edge (Cloudflare) alors que
+  // la politique applicative (ce dépôt) les autorise — action fondateur dashboard.
+  const AI_AGENTS = ["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User", "Claude-SearchBot", "PerplexityBot", "Perplexity-User", "Google-Extended", "CCBot", "Amazonbot", "Bytespider", "DuckAssistBot", "meta-externalagent"];
+  const blockedAI = AI_AGENTS.filter((a) => {
+    const grp = groups.find((g) => g.includes(`user-agent: ${a.toLowerCase()}`) || g.includes(`user-agent:${a.toLowerCase()}`));
+    if (!grp) return false;
+    const hasDisallowAll = /(^|\n)disallow:\s*\/\s*(\n|$)/.test(grp);
+    const hasAllowAll = /(^|\n)allow:\s*\/\s*(\n|$)/.test(grp);
+    return hasDisallowAll && !hasAllowAll;
+  });
+  if (blockedAI.length) problems.push(`MAJEUR (ACTION FONDATEUR, pas un défaut de code): ${blockedAI.length} crawlers IA bloqués dans le robots.txt servi (${blockedAI.slice(0, 5).join(", ")}…) — bloc injecté par le réglage Cloudflare « AI bots » du domaine, qui surcharge la politique applicative. Désactivation: dashboard Cloudflare → Security → Bots.`);
 }
 const llmsRes = await get("/llms.txt");
 if (llmsRes.status !== 200) problems.push("MINEUR: /llms.txt absent (compréhension par les moteurs IA)");
