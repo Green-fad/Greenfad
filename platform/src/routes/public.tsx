@@ -495,11 +495,73 @@ publicRoutes.get("/produits", async (c) => {
         <p>${esc(String(p.tagline || ""))}</p>
         <span class="card__more">Voir la fiche produit ${icon("arrow-right")}</span></div></article>`)
     .join("")}</div></section>
-  ${rows.length ? "" : `<section class="container center muted">Les fiches produits seront publiées prochainement.</section>`}`;
+  ${rows.length ? `<p class="center" style="margin-top:2.2rem"><a class="btn btn--outline" href="/secteurs">${icon("briefcase", "i--inline")} Explorer nos logiciels par secteur d'activité</a></p>` : `<section class="container center muted">Les fiches produits seront publiées prochainement.</section>`}`;
   const seo = await seoOf(c, site, "/produits", "Produits technologiques");
   const base = String(site.settings.site_url || "");
   const itemListLd = [{ "@context": "https://schema.org", "@type": "ItemList", name: "Produits technologiques GREEN FAD", itemListElement: rows.map((p, i) => ({ "@type": "ListItem", position: i + 1, name: String(p.name), url: `${base}/produits/${p.slug}` })) }];
   return c.html(await layout(c, site, await getPageSEO(c, { title: seo.title, description: seo.description, canonicalPath: "/produits", jsonLd: itemListLd, crumbs: [{ label: "Accueil", url: "/" }, { label: "Produits" }] }), body));
+});
+
+// ---------- GF-SEO-003 : Secteurs d'activité (requêtes génériques « métier ») ----------
+// Page 100 % dérivée des données réelles : chaque secteur = une catégorie produit
+// réellement publiée en base, chaque carte = un produit réel avec son état réel.
+// Aucun secteur ni chiffre inventé — si un secteur n'a pas de produit publié, il n'existe pas.
+const SECTOR_ICONS: Record<string, string> = {
+  "Restaurant & hôtel": "star",
+  "E-santé": "shield",
+  "Santé": "shield",
+  "Fintech": "wallet",
+  "Infrastructure de paiement": "zap",
+  "E-commerce": "package",
+  "No-code & IA": "cpu",
+  "Réseaux sociaux & médias": "users",
+  "Écosystème professionnel": "briefcase",
+  "Hospitalité": "landmark",
+  "Gestion d'entreprise": "clipboard",
+  "Suite SaaS de gestion": "layers",
+};
+function sectorIcon(cat: string): string {
+  return SECTOR_ICONS[cat] || "briefcase";
+}
+
+publicRoutes.get("/secteurs", async (c) => {
+  const rows = await q<{ slug: string; name: string; tagline: string; category: string; state: string; image_key: string }>(c.env.DB, "SELECT slug, name, tagline, category, state, image_key FROM products WHERE status = ? ORDER BY sort_order", PUBLIE);
+  const site = await loadSiteData(c);
+  // Regroupement par catégorie réelle, ordre de première apparition (le seed ordonne les produits par importance)
+  const cats: { name: string; products: typeof rows }[] = [];
+  for (const p of rows) {
+    const k = String(p.category || "").trim() || "Autres solutions";
+    let entry = cats.find((x) => x.name === k);
+    if (!entry) { entry = { name: k, products: [] }; cats.push(entry); }
+    entry.products.push(p);
+  }
+  const body = `<section class="page-hero"><div class="page-hero__inner">${crumbsHTML([{ label: "Accueil", url: "/" }, { label: "Secteurs d'activité" }])}<p class="eyebrow">Secteurs & logiciels métiers</p>
+    <h1>Les secteurs d'activité servis par les logiciels GREEN FAD</h1>
+    <p class="page-hero__text">Chaque plateforme GREEN FAD répond à un métier réel : restauration, santé, éducation, commerce, paiements, cloud… Découvrez nos logiciels par secteur — avec leur état de disponibilité réel, mis à jour à chaque publication.</p></div></section>
+  ${cats.map((cat) => `<section class="container" style="padding-top:1.2rem">
+    <header class="sec-head sec-head--left reveal"><p class="eyebrow">${cats.indexOf(cat) + 1}/${cats.length} secteur${cat.products.length > 1 ? "s" : ""}</p><h2>${icon(sectorIcon(cat.name), "i--inline")} ${esc(cat.name)}</h2></header>
+    <div class="cards cards--${Math.min(cat.products.length, 3)} reveal">${cat.products.map((p) => `<article class="card">
+      ${p.image_key ? `<a class="card__media" href="/produits/${esc(p.slug)}"><img src="${esc(mediaSrc(p.image_key))}" alt="${esc(p.name)}" loading="lazy"></a>` : `<a class="card__media card__media--empty" href="/produits/${esc(p.slug)}" aria-hidden="true" tabindex="-1">${icon("package")}</a>`}
+      <div class="card__body"><div class="card__foot">${statePill(p.state)}</div>
+      <h3><a href="/produits/${esc(p.slug)}">${esc(p.name)}</a></h3>
+      <p>${esc(p.tagline || "")}</p>
+      <span class="card__more">Voir la fiche produit ${icon("arrow-right")}</span></div></article>`).join("")}</div>
+  </section>`).join("")}
+  ${cats.length ? "" : `<section class="container center muted">Les secteurs seront publiés avec les fiches produits.</section>`}
+  <section class="cta-band"><div class="container cta-band__inner reveal"><h2>Votre secteur n'apparaît pas ?</h2><p>Nous concevons aussi des logiciels sur mesure pour les organisations africaines — décrivez votre besoin.</p><a class="btn btn--invert" href="/contact">Parler à nos ingénieurs ${icon("arrow-right")}</a></div></section>`;
+  const base = String(site.settings.site_url || "");
+  const jsonLd: Record<string, unknown>[] = [{
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: "Secteurs d'activité couverts par les logiciels GREEN FAD",
+    itemListElement: cats.map((cat, i) => ({
+      "@type": "ListItem",
+      position: i + 1,
+      name: cat.name,
+      item: cat.products.map((p) => ({ "@type": "SoftwareApplication", name: p.name, url: `${base}/produits/${p.slug}`, applicationCategory: cat.name })),
+    })),
+  }];
+  return c.html(await layout(c, site, await getPageSEO(c, { title: "Secteurs d'activité — logiciels métiers Afrique", description: `Logiciels GREEN FAD par secteur réel : restauration, santé, éducation, fintech, cloud, commerce. ${cats.length} secteurs couverts, édités à Bamako (Mali).`, canonicalPath: "/secteurs", jsonLd, crumbs: [{ label: "Accueil", url: "/" }, { label: "Secteurs d'activité" }] }), body));
 });
 
 // ---------- Fiche produit « style store » : héros, captures, téléchargements ----------
@@ -1783,6 +1845,13 @@ publicRoutes.get("/en", async (c) => {
   <p class="muted">Each product page details its real current status (available, beta, in development) — we never announce a product as available before it is.</p>
 </section>
 <section class="container">
+  <header class="sec-head"><p class="eyebrow">Industries & sectors</p><h2>Software for real African industries</h2></header>
+  <div class="chips chips--lg">
+    ${[...new Set(site.products.map((p) => String(p.category || "").trim()).filter(Boolean))].map((cat) => `<span class="chip chip--tech">${icon(sectorIcon(cat), "i--inline")} ${esc(cat)}</span>`).join("")}
+  </div>
+  <p class="muted">Each platform serves a real industry — availability status is shown on every product page (French). Explore by sector: <a href="${base}/secteurs" hreflang="fr">secteurs d'activité (Français)</a>.</p>
+</section>
+<section class="container">
   <header class="sec-head"><p class="eyebrow">Where we operate</p><h2>A regional footprint, verified country by country</h2></header>
   <div class="chips chips--lg">
     ${registered.map((n) => `<span class="chip chip--tech">${icon("check-circle", "i--inline")} ${esc(n)} — registered company</span>`).join("")}
@@ -1850,6 +1919,8 @@ publicRoutes.get("/sitemap.xml", async (c) => {
     ...services.map((s) => ({ loc: `/expertises/${s.slug}`, date: String(s.updated_at).slice(0, 10), priority: "0.7" })),
     { loc: "/produits", date: today, priority: "0.9" },
     ...products.map((p) => ({ loc: `/produits/${p.slug}`, date: String(p.updated_at).slice(0, 10), priority: "0.9" })),
+    // GF-SEO-003 — page secteurs (requêtes génériques métiers) : uniquement si des produits publiés existent
+    ...(products.length ? [{ loc: "/secteurs", date: today, priority: "0.7" }] : []),
     { loc: "/realisations", date: today, priority: "0.8" },
     ...projects.map((p) => ({ loc: `/realisations/${p.slug}`, date: String(p.updated_at).slice(0, 10), priority: "0.6" })),
     { loc: "/galerie", date: today, priority: "0.7" },
@@ -2045,6 +2116,7 @@ publicRoutes.get("/llms.txt", async (c) => {
   lines.push("## Pages principales");
   lines.push("");
   lines.push(`- [Produits technologiques](${base}/produits) : le portefeuille complet des plateformes GREEN FAD.`);
+  lines.push(`- [Secteurs d'activité](${base}/secteurs) : les logiciels GREEN FAD par secteur réel (restauration, santé, éducation, fintech, cloud…).`);
   lines.push(`- [Réalisations & études de cas](${base}/realisations) : parcours réel des plateformes depuis 2021.`);
   lines.push(`- [Implantation](${base}/implantation) : présence pays par pays (bureaux, immatriculations).`);
   lines.push(`- [Références clients](${base}/references) : organisations accompagnées.`);
