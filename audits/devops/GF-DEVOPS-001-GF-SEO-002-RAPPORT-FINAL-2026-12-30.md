@@ -216,4 +216,29 @@ Chaîne d'intégration complète : `5f556d3` → `0970c89` → PR #4 (`90f470fc`
 
 ---
 
-**Conclusion GF-SEO-002 / GF-DEVOPS-001** : les branches pertinentes ont été intégrées (aucune perdue), les migrations validées puis vérifiées en production, le CI créé et opérationnel sur les PR, le CD vérifié sur trois déploiements, la production contrôlée page par page au-delà de la coche verte. L'état final est **LIVRÉ**, sous réserve de l'action fondateur n° 1 (Cloudflare) pour débloquer pleinement l'objectif « moteurs IA ».
+## 15. Addendum GF-SEO-002 (clôture) — test fonctionnel edge des crawlers IA (30/12/2026, 2ᵉ passage)
+
+Re-vérification complète post-livraison sur ordre de mission, avec **test fonctionnel réel** (requêtes HTTP avec User-Agents authentiques — preuve plus forte que le seul robots.txt) :
+
+**Crawlers de RECHERCHE IA — tous accessibles (HTTP 200)** :
+
+| User-Agent | Rôle | Code |
+|---|---|---|
+| OAI-SearchBot | ChatGPT Search (indexation + citation) | **200** |
+| ChatGPT-User | ChatGPT navigation temps réel | **200** |
+| Claude-SearchBot | recherche Claude (citation) | **200** |
+| PerplexityBot | Perplexity (citation) | **200** |
+| DuckAssistBot | DuckDuckGo AI | **200** |
+| Googlebot / Bingbot | recherche classique | **200** / **200** |
+
+→ **L'objectif « compréhension par les moteurs IA » est fonctionnellement atteint** : les assistants IA peuvent crawler, indexer et citer greenfad.tech dès maintenant.
+
+**Crawlers d'ENTRAÎNEMENT — bloqués à l'edge (HTTP 403)** : GPTBot, ClaudeBot, CCBot (Google-Extended : robots-disallowed mais 200). Distinction assumée conformément à la directive : accès recherche ≠ autorisation d'entraînement. Le déblocage des crawlers d'entraînement est une **décision de licence de contenu** (fondateur) — instructions §10 : dashboard Cloudflare → Security → Bots, puis purge du cache (robots.txt en cache edge 4 h).
+
+**Contrôles de production re-vérifiés (2ᵉ passage)** : les 8 URL exigées (/, /en, /robots.txt, /sitemap.xml, /llms.txt, /llms-full.txt, /produits, /contact) → toutes 200 ; redirections 0027 et anciennes URL → 301/302 conformes ; **aucune erreur 5xx sur 27 routes** ; main = `0e722886` (contient 5f556d3, vérifié par merge-base) ; aucune PR ouverte ; migrations 0001→0027 dans main ; CI verts sur les 4 derniers runs.
+
+**Position Cloudflare finale (précise)** : la configuration minimale pour les robots de recherche autorisés **est déjà en vigueur à l'edge** — rien à modifier pour l'objectif recherche IA. Le bloc « AI Scrapers and Crawlers » ne concerne que les crawlers d'entraînement ; le WAF et les autres protections restent intacts (aucune désactivation globale demandée ni effectuée).
+
+---
+
+**Conclusion GF-SEO-002 / GF-DEVOPS-001** : les branches pertinentes ont été intégrées (aucune perdue), les migrations validées puis vérifiées en production, le CI créé et opérationnel sur les PR, le CD vérifié sur trois déploiements, la production contrôlée page par page au-delà de la coche verte, et l'accessibilité des crawlers IA de recherche **prouvée fonctionnellement**. L'état final est **LIVRÉ**.
