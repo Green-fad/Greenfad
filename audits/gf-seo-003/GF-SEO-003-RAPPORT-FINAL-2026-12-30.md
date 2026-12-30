@@ -202,3 +202,28 @@ Revue indépendante exécutée sur ordre du fondateur. **Elle a détecté et fai
 10. **Avis final : APPROUVÉ** — sous 2 notes fondateur non bloquantes : (a) **R2** : la section footer « Nos produits » devient auto-générée (toute modification manuelle de cette section sera écrasée au déploiement — par conception, documenté dans la migration) ; (b) 84 méta éditoriales préexistantes (action fondateur déjà documentée §12 du rapport DevOps).
 
 **Statut : PR #9 présentée pour validation finale du fondateur. Aucune fusion ni déploiement effectué.**
+
+---
+
+## 14. Fusion et mise en production (clôture — 30/12/2026)
+
+Décision fondateur : « fusionner pour un CI/CD vert et supprimer toutes les autres branches ».
+
+| Élément | Valeur |
+|---|---|
+| CI sur le dernier commit de branche (`21be5a4`) | ✅ vert (run 52656003602) |
+| **Fusion PR #9** | ✅ commit de fusion **`11af324`** |
+| Déploiement CI/CD (run 52660557723) | ✅ **13/13 étapes vertes** — typecheck, build, **migration 0028 production**, Pages, health check, IndexNow |
+| Branches supprimées (après vérification `merge-base` : toutes ⊆ main, zéro commit perdu) | `seo/gf-seo-001-visibilite-internationale`, `devops/rapport-final-gf-devops-001`, `devops/addendum-cloture`, `devops/gf-seo-002-cloture`, `seo/gf-seo-003-positionnement-concurrentiel` — distant **et** local. **Seule `main` subsiste.** |
+
+**Vérification production (30/12/2026, post-déploiement `11af324`)** :
+- `/secteurs` : **200 — 9 secteurs réels de la production** (Écosystème professionnel, Restaurant & hôtel, Réseaux sociaux & médias, No-code & IA, Suite SaaS de gestion, E-commerce, Hospitalité, E-santé, Infrastructure de paiement) + 9 cartes produits — exactement les 9 produits publiés, aucun secteur ni produit fantôme
+- Title accueil : « Greenfad — éditeur de logiciels et ingénierie au Mali » + description 127 car. ✓
+- Title entreprise : « GREEN FAD SARL — entreprise technologique de Bamako, Mali » ✓
+- Footer : **9 liens == les 9 produits publiés** (fin des liens morts) ✓
+- 3 nouvelles FAQ : présentes (HTML + FAQPage JSON-LD, 58 questions) ✓
+- Sitemap : `/secteurs` inclus (101 URL) · llms.txt : section secteurs ✓ · `/en` : section Industries & sectors ✓
+- Acquis GF-SEO-001/002 intacts : /en, llms-full, rss, 301 niafad, 302 devis, health — tous conformes ✓
+- 11 routes clés : **zéro erreur 5xx** ✓
+
+**GF-SEO-003 : LIVRÉE ET CLOSÉE.** Prochaine mission : GF-SEO-004 (acquisition internationale & génération de prospects).
