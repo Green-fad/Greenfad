@@ -7,6 +7,8 @@
 //      lang, robots, og:title/og:description, JSON-LD valides
 //   4. robots.txt, rss.xml, sitemap.xml valides ; llms.txt présent
 //   5. Doublons de titres / descriptions
+//   6. Cohérence de l'identité produits (GF-SEO-004 : canon éditorial — onze
+//      produits au catalogue, cinq plateformes en production) sur les pages clés
 // Usage : node scripts/seo-audit.mjs http://localhost:8788 [--json out.json] [--full]
 import { argv, exit } from "node:process";
 
@@ -198,6 +200,47 @@ for (const p of pages.values()) {
     if (p.jsonLdBad) problems.push(`MAJEUR: ${p.jsonLdBad} JSON-LD invalides ${p.path}`);
     if (p.noAltImgs > 0) problems.push(`MINEUR: ${p.noAltImgs} images sans alt ${p.path}`);
     if (/noindex/i.test(p.robots || "") && p.fromSitemap) problems.push(`MAJEUR: URL sitemap marquée noindex ${p.path}`);
+  }
+}
+
+// ---------- 5bis. Cohérence identité produits (GF-SEO-004) ----------
+// Canon éditorial (source de vérité : table products du seed éditorial) :
+// ONZE produits au catalogue, dont CINQ plateformes en production — QRFAD,
+// FAD CARD, TILE, CLOUDAf, PAYGFAD (WARIPAY reste au catalogue, « bientôt
+// disponible »). Une page clé qui affirme un autre décompte, ou qui omet une
+// plateforme en production, rend l'identité de l'entreprise ambiguë pour les
+// moteurs de recherche comme pour les moteurs de réponse IA.
+const CATALOG_COUNT = 11;
+const PRODUCTION_PLATFORMS = [
+  { name: "QRFAD", spellings: ["qrfad"] },
+  { name: "FAD CARD", spellings: ["fadcard", "fad card"] },
+  { name: "TILE", spellings: ["tile"] },
+  { name: "CLOUDAf", spellings: ["cloudaf"] },
+  { name: "PAYGFAD", spellings: ["paygfad"] },
+];
+const NUM_WORDS = { un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, onze: 11, douze: 12 };
+const ECOSYSTEM_PAGES = ["/", "/p/entreprise", "/produits"];
+const COUNT_PAGES = [...ECOSYSTEM_PAGES, "/realisations", "/ressources", "/faq"];
+for (const path of COUNT_PAGES) {
+  const res = await get(path);
+  if (res.status !== 200) { problems.push(`MINEUR: page canon produits inaccessible ${path} (HTTP ${res.status}) — contrôle GF-SEO-004 non exécuté`); continue; }
+  const info = pages.get(path);
+  const raw = await res.text();
+  const body = dec(raw.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ");
+  const full = `${(info && info.title) || ""} ${(info && info.desc) || ""} ${body}`;
+  if (ECOSYSTEM_PAGES.includes(path)) {
+    const low = full.toLowerCase();
+    const missing = PRODUCTION_PLATFORMS.filter((p) => !p.spellings.some((s) => new RegExp(`\\b${s}\\b`).test(low)));
+    if (missing.length) problems.push(`MAJEUR: ${path} omet ${missing.length} plateforme(s) en production (${missing.map((m) => m.name).join(", ")}) — identité produit ambiguë pour les moteurs (GF-SEO-004)`);
+  }
+  for (const m of full.matchAll(/\b(\d+|onze|dix|neuf|huit|sept|six|cinq|quatre|trois|deux|une?)\s+(produits|plateformes)\b/gi)) {
+    const before = full.slice(Math.max(0, m.index - 2), m.index);
+    if (/^[dln]['\u2019]$/.test(before)) continue; // « d'une plateforme », « l'une des plateformes » : pas des décomptes
+    const n = /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : NUM_WORDS[m[1].toLowerCase()];
+    if (!n || n > 20) continue; // « catalogue de 100 produits » (cas d'usage produit) : pas une affirmation d'identité
+    const kind = m[2].toLowerCase();
+    const expected = kind === "produits" ? CATALOG_COUNT : PRODUCTION_PLATFORMS.length;
+    if (n !== expected) problems.push(`MAJEUR: ${path} affirme « ${m[0].trim()} » — le canon éditorial est : ${expected} ${kind} (GF-SEO-004)`);
   }
 }
 
