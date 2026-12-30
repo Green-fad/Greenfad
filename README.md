@@ -3,7 +3,7 @@
 Dépôt **source de vérité** du code : toute mise en production passe par ce dépôt via GitHub Actions. Aucun déploiement direct.
 
 ## Architecture 
-
+ 
 ```
 .github/workflows/deploy.yml   ← pipeline CI/CD officiel (Cloudflare Pages + D1 + R2 + KV)
 platform/
