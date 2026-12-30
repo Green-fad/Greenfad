@@ -1,4 +1,4 @@
-# GREEN FAD — CI (intégration continue) sur les Pull Requests
+# GREEN FAD — CI (intégration continue) sur les Pull Requests ET les push vers main
 #
 # Objectif : aucun code ne rejoint main sans avoir passé exactement la même
 # pile que la production : typecheck strict, build, base D1 locale migrée +
@@ -14,6 +14,10 @@ name: CI
 
 on:
   pull_request:
+  # Les push directs vers main (hors PR) doivent aussi passer la pile CI,
+  # sinon les commits poussés directement ne déclenchent rien.
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
