@@ -172,3 +172,33 @@ Sources consultées pour cette section : résultats réels des recherches du §2
 ## 12. Conformité aux protections (§2 de la directive)
 
 ✅ GF-SEO-001/002 intacts (toutes fonctionnalités re-vérifiées : /en, llms.txt, hreflang, robots, redirections — smoke 78/78 inclut ces acquis) · ✅ aucune fonctionnalité métier modifiée · ✅ aucune route cassée (audit : 0 lien interne cassé) · ✅ aucune référence/certification/chiffre inventé (la page /secteurs n'affiche que des catégories et états réels de la base ; les FAQ ne citent que des produits réels) · ✅ aucune fausse page concurrentielle (l'étude cite les concurrents avec leurs sources, hors du site) · ✅ aucun backlink acheté · ✅ aucun déploiement direct (branche indépendante, revue requise) · ✅ aucune inscription déclarée sans preuve (§9 étiquette tout comme recommandation).
+
+---
+
+## 13. Revue finale avant fusion (PR #9) — 30/12/2026
+
+Revue indépendante exécutée sur ordre du fondateur. **Elle a détecté et fait corriger 3 défauts + 1 incohérence** — preuve que la revue était nécessaire.
+
+### Défauts détectés et corrigés sur la branche (commits `dcc3479` + `5bd6461`)
+
+| # | Défaut (migration 0028 rév. 1) | Gravité | Preuve du test | Correctif (rev. 2) |
+|---|---|---|---|---|
+| 1 | Footer : `json_object` imbriqué ré-encodait le tableau en **chaîne** sur certains moteurs SQLite (`items` = string, rendu cassé selon le moteur) | CRITIQUE | copie base « état production » : items = string de 423 caractères | concaténation de chaînes autour de `json_group_array` — re-testé : liste valide, 9 liens == exactement les 9 produits publiés |
+| 2 | FAQ : `INSERT OR IGNORE` inopérant (pas de contrainte UNIQUE sur `faqs.question`) → **3 doublons par rejeu** (9 exemplaires constatés après 3 applications) | CRITIQUE | 9 lignes correspondantes en base de test | `INSERT … SELECT … WHERE NOT EXISTS` — re-testé : passes 2 et 3 == passe 1 (octet par octet) |
+| 3 | FAQ secteurs citait **SARAPAY** (non publié en production, fiche en 301) | MINEUR | lecture du SQL | retiré de la réponse |
+| 4 | Seed éditorial écrasait les méta de 0028 sur installation fraîche (ordre CI : migrations puis seeds) — divergence fraîche/production | MINEUR | logs CI 52655345462 : description entreprise 177 car. en fraîche install | seed aligné sur 0028 (accueil + entreprise) — logs CI 52655689224 : plus aucun dépassement |
+
+### Les 10 contrôles (après correctifs)
+
+1. **Diffs applicatifs + migrations** : 5 fichiers revus ligne par ligne — additions pures, zéro logique métier touchée. ✅
+2. **Migration 0028 sur copie de base à l'état production** (9 produits publiés) : application, footer = 9 liens == produits publiés (ordre inclus), 3 FAQ, métas 127/130 car. ✅
+3. **Idempotence** : passes 2 et 3 identiques à la passe 1. **Réversibilité** : revert ciblé testé (FAQ → 55 d'origine, 0 résidu) + script documenté dans la migration. ✅
+4. **11 secteurs == données réellement publiées** : page = 11 sections == 11 catégories DISTINCT en base == 11 produits publiés (local) ; en production : automatiquement 9/9 (data-driven, prouvé sur copie). ✅
+5. **JSON-LD conformes au visible** : ItemList /secteurs = 11 secteurs == 11 h2 visibles (ordre inclus) ; 11 SoftwareApplication == 11 cartes visibles, URLs identiques, applicationCategory == catégories réelles. ✅
+6. **sitemap** (102 URL, /secteurs), **llms.txt** (secteurs), **llms-full.txt** (200), **hreflang** réciproques + x-default, **robots.txt** (18 groupes + 3 sitemaps). ✅
+7. **Footer** : 11 liens == produits publiés, zéro mort. **Métas FR** : accueil/entreprise conformes (127/130 car.). **EN** : title anglais, `lang="en"`, section Industries. ✅
+8. **CI détaillé** (run 52655689224, pas seulement le statut) : 19/19 étapes vertes — typecheck 0 erreur, artefacts 40M, migrations 0001→0028 ✅, seeds OK, **smoke 78/0**, **audit 84 — 100 % MINEUR** (le seul match « CRITIQUE » dans les logs est le texte du message conditionnel du workflow, pas une erreur). ✅
+9. **Aucune donnée métier dégradée** : comptages avant/après identiques (produits 11, articles 41, pages 5, médias 189/75, services 4, projets 4) + smoke 78/78 (CRUD, formulaires, RBAC, médias, Page Builder) + 0 lien cassé. ✅
+10. **Avis final : APPROUVÉ** — sous 2 notes fondateur non bloquantes : (a) **R2** : la section footer « Nos produits » devient auto-générée (toute modification manuelle de cette section sera écrasée au déploiement — par conception, documenté dans la migration) ; (b) 84 méta éditoriales préexistantes (action fondateur déjà documentée §12 du rapport DevOps).
+
+**Statut : PR #9 présentée pour validation finale du fondateur. Aucune fusion ni déploiement effectué.**
