@@ -12,8 +12,8 @@ export type SiteData = {
   header: MenuItem[];
   footerNav: MenuItem[];
   footerSections: Record<string, unknown>[];
-  /** Produits publiés (nom, état réel) — alimente Organization.knowsAbout et llms.txt */
-  products: { slug: string; name: string; state: string; tagline: string }[];
+  /** Produits publiés (nom, état réel, catégorie réelle) — alimente Organization.knowsAbout, llms.txt et les secteurs */
+  products: { slug: string; name: string; state: string; tagline: string; category: string }[];
   /** Pays publiés (implantation réelle) — alimente Organization.areaServed et llms.txt */
   countries: { slug: string; name: string; is_registered: number }[];
 };
@@ -25,7 +25,7 @@ export async function loadSiteData(c: Context<{ Bindings: Env }>): Promise<SiteD
     cached(c.env, "menus", 3600, () => q<{ location: string; items: string }>(db, "SELECT location, items FROM menus")),
     cached(c.env, "footer_sections", 3600, () => q<Record<string, unknown>>(db, "SELECT * FROM footer_sections ORDER BY sort_order")),
     // GF-SEO-001 : catalogue produits réel pour les données structurées & llms.txt (cache KV 1 h)
-    cached(c.env, "seo_products", 3600, () => q<{ slug: string; name: string; state: string; tagline: string }>(db, "SELECT slug, name, state, tagline FROM products WHERE status = 'publie' ORDER BY sort_order")).catch(() => [] as { slug: string; name: string; state: string; tagline: string }[]),
+    cached(c.env, "seo_products", 3600, () => q<{ slug: string; name: string; state: string; tagline: string; category: string }>(db, "SELECT slug, name, state, tagline, category FROM products WHERE status = 'publie' ORDER BY sort_order")).catch(() => [] as { slug: string; name: string; state: string; tagline: string; category: string }[]),
     cached(c.env, "seo_countries", 3600, () => q<{ slug: string; name: string; is_registered: number }>(db, "SELECT slug, name, is_registered FROM countries WHERE status = 'publie' ORDER BY sort_order")).catch(() => [] as { slug: string; name: string; is_registered: number }[]),
   ]);
   const menus = Object.fromEntries(menuRows.map((m) => [m.location, parseJSON<MenuItem[]>(m.items, [])]));
